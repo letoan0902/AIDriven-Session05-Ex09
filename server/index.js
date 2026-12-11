@@ -1,6 +1,8 @@
 import {createServer} from 'node:http';
 import {db} from './db.js';
 
+const PORT = Number(process.env.PORT) || 5191;
+
 const send = (response, status, body) => {
   response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
   response.end(JSON.stringify(body));
@@ -110,5 +112,43 @@ createServer(async (request, response) => {
     const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
     return send(response, 200, {ok: true, booking});
   }
+  const moveMatch = url.pathname.match(/^\/api\/bookings\/(\d+)\/move$/);
+  if (request.method === 'PATCH' && moveMatch) {
+    const id = Number(moveMatch[1]);
+    let body;
+    try {
+      body = await readJson(request);
+    } catch {
+      return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    }
+    const {roomId} = body || {};
+    if (!roomId) return send(response, 400, {error: 'Thông tin chưa hợp lệ'});
+    const existing = db
+      .prepare('SELECT id, room_id, owner, title, date, start_time, end_time FROM bookings WHERE id = ? AND cancelled_at IS NULL')
+      .get(id);
+    if (!existing) return send(response, 404, {error: 'Không tìm thấy'});
+    if (!db.prepare('SELECT id FROM rooms WHERE id = ?').get(roomId)) {
+      return send(response, 400, {error: 'Phòng không tồn tại'});
+    }
+    const clash = db
+      .prepare('SELECT id FROM bookings WHERE room_id = ? AND date = ? AND cancelled_at IS NULL AND id != ? AND start_time < ? AND end_time > ?')
+      .get(roomId, existing.date, id, existing.end_time, existing.start_time);
+    if (clash) return send(response, 409, {error: 'Phòng đã có người đặt trong giờ này'});
+    let newId;
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE bookings SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL').run(new Date().toISOString(), id);
+      const inserted = db
+        .prepare('INSERT INTO bookings (room_id, owner, title, date, start_time, end_time) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(roomId, existing.owner, existing.title, existing.date, existing.start_time, existing.end_time);
+      newId = Number(inserted.lastInsertRowid);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
+    return send(response, 200, {ok: true, booking});
+  }
   return send(response, 404, {error: 'Không tìm thấy'});
-}).listen(5191, () => console.log('API: http://localhost:5191'));
+}).listen(PORT, () => console.log(`API: http://localhost:${PORT}`));

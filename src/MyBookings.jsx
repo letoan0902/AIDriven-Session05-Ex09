@@ -147,10 +147,35 @@ export default function MyBookings({onBookRoom}) {
     setMoveError('');
   };
 
-  const saveRoomChange = (event) => {
+  const saveRoomChange = async (event, id) => {
     event.preventDefault();
-    // Hội thoại 1: mới dựng giao diện, phần lưu sẽ được nối ở hội thoại 2.
-    setMoveError('Tính năng lưu đổi phòng sẽ được nối ở bước sau.');
+    if (!moveRoomId) {
+      setMoveError('Vui lòng chọn phòng.');
+      return;
+    }
+    setMovingSavingId(id);
+    setMoveError('');
+    try {
+      const response = await fetch(`/api/bookings/${id}/move`, {
+        method: 'PATCH',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({roomId: Number(moveRoomId)}),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || 'Không thể đổi phòng');
+      }
+      setBookings((prev) =>
+        prev
+          .map((item) => (item.id === id ? result.booking : item))
+          .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime)),
+      );
+      setMovingId(null);
+    } catch (err) {
+      setMoveError(err.message);
+    } finally {
+      setMovingSavingId(null);
+    }
   };
 
   if (loading) {
